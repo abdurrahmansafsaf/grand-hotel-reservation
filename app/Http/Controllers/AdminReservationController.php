@@ -1,0 +1,200 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Reservation;
+use App\Models\Room;
+use App\Models\Payment;
+use Illuminate\Support\Facades\DB;
+
+class AdminReservationController extends Controller
+{
+    // Tüm rezervasyonları listele
+    public function index()
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $reservations = Reservation::with([
+            'user',
+            'room.roomType'
+        ])->latest()->get();
+
+        return view(
+            'admin.reservations.index',
+            compact('reservations')
+        );
+    }
+
+    // Rezervasyonu onayla
+    public function confirm($id)
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $reservation = Reservation::findOrFail($id);
+
+        $updated = DB::transaction(function () use ($reservation) {
+
+            $room = Room::lockForUpdate()
+                ->findOrFail($reservation->room_id);
+
+            if ($room->status !== 'available') {
+                return false;
+            }
+
+            return Reservation::where('id', $reservation->id)
+                ->where('status', 'pending')
+                ->where('check_in', '>=', now()->toDateString())
+                ->update([
+                    'status' => 'confirmed'
+                ]);
+
+        }, 3);
+
+        if (!$updated) {
+
+            return back()->with(
+                'error',
+                'Bu rezervasyon onaylanamaz.'
+            );
+        }
+
+        return back()->with(
+            'success',
+            'Rezervasyon başarıyla onaylandı.'
+        );
+    }
+
+    // Rezervasyonu güvenli şekilde reddet
+    public function reject($id)
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $result = DB::transaction(function () use ($id) {
+
+            $reservation = Reservation::lockForUpdate()
+                ->findOrFail($id);
+
+            // Rezervasyon durumunu kontrol et
+            if ($reservation->status !== 'pending') {
+
+                return [
+                    'success' => false,
+                    'message' => 'Bu rezervasyon reddedilemez.'
+                ];
+            }
+
+            // Ödeme kontrolü
+            $activePayment = Payment::where(
+                'reservation_id',
+                $reservation->id
+            )
+                ->whereIn('status', ['pending', 'paid'])
+                ->exists();
+
+            if ($activePayment) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Ödeme işlemi bulunan rezervasyon reddedilemez.'
+                ];
+            }
+
+            $reservation->update([
+                'status' => 'rejected'
+            ]);
+
+            return [
+                'success' => true,
+                'message' => 'Rezervasyon reddedildi.'
+            ];
+
+        }, 3);
+
+        return back()->with(
+            $result['success'] ? 'success' : 'error',
+            $result['message']
+        );
+    }
+
+    // Rezervasyonu güvenli şekilde tamamla
+    public function complete($id)
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $result = DB::transaction(function () use ($id) {
+
+            // Rezervasyonu kilitle
+            $reservation = Reservation::lockForUpdate()
+                ->findOrFail($id);
+
+            // Onay durumunu kontrol et
+            if ($reservation->status !== 'confirmed') {
+
+                return [
+                    'success' => false,
+                    'message' => 'Sadece onaylanmış rezervasyonlar tamamlanabilir.'
+                ];
+            }
+
+            // Çıkış tarihini kontrol et
+            if (
+                $reservation->check_out->toDateString()
+                > now()->toDateString()
+            ) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Rezervasyonun çıkış tarihi henüz gelmedi.'
+                ];
+            }
+
+            // Bekleyen ödeme kontrolü
+            $pendingPayment = Payment::where(
+                'reservation_id',
+                $reservation->id
+            )
+                ->where('status', 'pending')
+                ->exists();
+
+            if ($pendingPayment) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Ödeme işlemi devam eden veya doğrulama bekleyen rezervasyon tamamlanamaz.'
+                ];
+            }
+
+            // Başarılı ödeme kontrolü
+            $paidPayment = Payment::where(
+                'reservation_id',
+                $reservation->id
+            )
+                ->where('status', 'paid')
+                ->exists();
+
+            if (!$paidPayment && $reservation->total_price > 0) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Rezervasyon tamamlanmadan önce ödeme yapılmalıdır.'
+                ];
+            }
+
+            // Rezervasyonu tamamla
+            $reservation->update([
+                'status' => 'completed'
+            ]);
+
+            return [
+                'success' => true,
+                'message' => 'Rezervasyon başarıyla tamamlandı.'
+            ];
+
+        }, 3);
+
+        return back()->with(
+            $result['success'] ? 'success' : 'error',
+            $result['message']
+        );
+    }
+}

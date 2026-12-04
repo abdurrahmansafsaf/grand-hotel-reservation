@@ -1,0 +1,56 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('reservations', function (Blueprint $table) {
+
+            $table->engine = 'InnoDB';
+
+            $table->id();
+
+            $table->foreignId('user_id')
+                ->constrained('users')
+                ->restrictOnDelete();
+
+            $table->foreignId('room_id')
+                ->constrained('rooms')
+                ->restrictOnDelete();
+
+            $table->date('check_in');
+
+            $table->date('check_out');
+
+            $table->unsignedInteger('guests');
+
+            $table->decimal('total_price', 12, 2);
+
+            $table->enum('status', [
+                'pending',
+                'confirmed',
+                'cancelled',
+                'completed'
+            ])->default('pending');
+
+            $table->timestamps();
+
+            $table->index([
+                'room_id',
+                'status',
+                'check_in',
+                'check_out'
+            ]);
+
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('reservations');
+    }
+};
