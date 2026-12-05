@@ -19,6 +19,51 @@ class AdminReservationController extends Controller
             'room.roomType'
         ])->latest()->get();
 
+        // Ödeme bilgilerini getir
+        $payments = Payment::whereIn(
+            'reservation_id',
+            $reservations->pluck('id')
+        )->latest('id')->get()
+         ->groupBy('reservation_id');
+
+        foreach ($reservations as $reservation) {
+
+            $reservationPayments = $payments->get(
+                $reservation->id,
+                collect()
+            );
+
+            $paidAmount = $reservationPayments
+                ->where('status', 'paid')
+                ->sum('amount');
+
+            $reservation->paid_amount = $paidAmount;
+
+            $reservation->has_payment =
+                $reservationPayments->isNotEmpty();
+
+            if (
+                $paidAmount >= $reservation->total_price
+            ) {
+                $reservation->payment_status = 'paid';
+
+            } elseif (
+                $reservationPayments->contains(
+                    'status', 'pending'
+                )
+            ) {
+                $reservation->payment_status = 'pending';
+
+            } elseif ($paidAmount > 0) {
+
+                $reservation->payment_status = 'partial';
+
+            } else {
+
+                $reservation->payment_status = 'unpaid';
+            }
+        }
+
         return view(
             'admin.reservations.index',
             compact('reservations')
@@ -64,7 +109,7 @@ class AdminReservationController extends Controller
         );
     }
 
-    // Rezervasyonu güvenli şekilde reddet
+    // Rezervasyonu reddet
     public function reject($id)
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
@@ -74,7 +119,6 @@ class AdminReservationController extends Controller
             $reservation = Reservation::lockForUpdate()
                 ->findOrFail($id);
 
-            // Rezervasyon durumunu kontrol et
             if ($reservation->status !== 'pending') {
 
                 return [
@@ -83,7 +127,6 @@ class AdminReservationController extends Controller
                 ];
             }
 
-            // Ödeme kontrolü
             $activePayment = Payment::where(
                 'reservation_id',
                 $reservation->id
@@ -116,18 +159,16 @@ class AdminReservationController extends Controller
         );
     }
 
-    // Rezervasyonu güvenli şekilde tamamla
+    // Rezervasyonu tamamla
     public function complete($id)
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
 
         $result = DB::transaction(function () use ($id) {
 
-            // Rezervasyonu kilitle
             $reservation = Reservation::lockForUpdate()
                 ->findOrFail($id);
 
-            // Onay durumunu kontrol et
             if ($reservation->status !== 'confirmed') {
 
                 return [
@@ -136,7 +177,6 @@ class AdminReservationController extends Controller
                 ];
             }
 
-            // Çıkış tarihini kontrol et
             if (
                 $reservation->check_out->toDateString()
                 > now()->toDateString()
@@ -148,7 +188,6 @@ class AdminReservationController extends Controller
                 ];
             }
 
-            // Bekleyen ödeme kontrolü
             $pendingPayment = Payment::where(
                 'reservation_id',
                 $reservation->id
@@ -160,27 +199,30 @@ class AdminReservationController extends Controller
 
                 return [
                     'success' => false,
-                    'message' => 'Ödeme işlemi devam eden veya doğrulama bekleyen rezervasyon tamamlanamaz.'
+                    'message' => 'Bekleyen ödeme işlemi bulunmaktadır.'
                 ];
             }
 
-            // Başarılı ödeme kontrolü
-            $paidPayment = Payment::where(
+            // Toplam başarılı ödeme tutarı
+            $paidAmount = Payment::where(
                 'reservation_id',
                 $reservation->id
             )
                 ->where('status', 'paid')
-                ->exists();
+                ->sum('amount');
 
-            if (!$paidPayment && $reservation->total_price > 0) {
+            // Rezervasyon ücretinin tamamı ödenmiş olmalı
+            if (
+                round((float) $paidAmount, 2)
+                < round((float) $reservation->total_price, 2)
+            ) {
 
                 return [
                     'success' => false,
-                    'message' => 'Rezervasyon tamamlanmadan önce ödeme yapılmalıdır.'
+                    'message' => 'Rezervasyon tamamlanmadan önce ücretin tamamı ödenmelidir.'
                 ];
             }
 
-            // Rezervasyonu tamamla
             $reservation->update([
                 'status' => 'completed'
             ]);
@@ -188,6 +230,59 @@ class AdminReservationController extends Controller
             return [
                 'success' => true,
                 'message' => 'Rezervasyon başarıyla tamamlandı.'
+            ];
+
+        }, 3);
+
+        return back()->with(
+            $result['success'] ? 'success' : 'error',
+            $result['message']
+        );
+    }
+
+    // Rezervasyonu sil
+    public function destroy($id)
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $result = DB::transaction(function () use ($id) {
+
+            $reservation = Reservation::lockForUpdate()
+                ->findOrFail($id);
+
+            // Silinebilecek rezervasyon durumları
+            if (!in_array($reservation->status, [
+                'pending',
+                'rejected',
+                'cancelled'
+            ])) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Onaylanmış veya tamamlanmış rezervasyonlar silinemez.'
+                ];
+            }
+
+            // Finansal kayıtları koru
+            $hasPayment = Payment::where(
+                'reservation_id',
+                $reservation->id
+            )->exists();
+
+            if ($hasPayment) {
+
+                return [
+                    'success' => false,
+                    'message' => 'Ödeme kaydı bulunan rezervasyon silinemez.'
+                ];
+            }
+
+            // Veritabanından sil
+            $reservation->delete();
+
+            return [
+                'success' => true,
+                'message' => 'Rezervasyon başarıyla silindi.'
             ];
 
         }, 3);

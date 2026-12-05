@@ -18,10 +18,8 @@
                 align-items-center gap-3 mb-4">
 
         <h2 class="fw-bold mb-0">
-
             <i class="bi bi-calendar-check"></i>
             Rezervasyonlarım
-
         </h2>
 
         <a href="{{ route('home') }}#rezervasyon"
@@ -35,10 +33,8 @@
     </div>
 
     <p class="text-muted">
-
         Rezervasyonlarınızı görüntüleyebilir,
         durumlarını takip edebilir ve online ödeme yapabilirsiniz.
-
     </p>
 
     <!-- İstatistikler -->
@@ -62,10 +58,8 @@
 
                         <h6>{{ $stat[0] }}</h6>
 
-                        <h2 class="text-{{ $stat[2] }}">
-
+                        <h2 class="fw-bold text-{{ $stat[2] }}">
                             {{ $stat[1] }}
-
                         </h2>
 
                     </div>
@@ -86,6 +80,9 @@
 
         Rezervasyonunuz otel yönetimi tarafından
         onaylandıktan sonra online ödeme yapabilirsiniz.
+
+        Çıkış tarihi geçmiş onaylı rezervasyonlarınızın
+        ödemesini de gerçekleştirebilirsiniz.
 
         Ödenmemiş ve ödeme işlemi devam etmeyen
         rezervasyonlarınızı giriş tarihinden önce
@@ -165,14 +162,17 @@
                                 $latestPayment = $reservationPayments
                                     ->first();
 
+                                // Çıkış tarihi geçmiş olsa bile
+                                // onaylanmış rezervasyon ödenebilir.
+
                                 $canPay =
                                     $reservation->status === 'confirmed'
                                     && !$paidPayment
                                     && !$pendingPayment
-                                    && $reservation->total_price > 0
-                                    && \Carbon\Carbon::parse(
-                                        $reservation->check_out
-                                    )->toDateString() > now()->toDateString();
+                                    && $reservation->total_price > 0;
+
+                                // İptal işlemi yalnızca giriş
+                                // tarihinden önce yapılabilir.
 
                                 $canCancel =
                                     in_array(
@@ -189,7 +189,7 @@
 
                             <tr>
 
-                                <td>
+                                <td class="fw-bold">
 
                                     #{{ $reservation->id }}
 
@@ -211,13 +211,13 @@
 
                                 </td>
 
-                                <td>
+                                <td class="text-nowrap">
 
                                     {{ \Carbon\Carbon::parse($reservation->check_in)->format('d.m.Y') }}
 
                                 </td>
 
-                                <td>
+                                <td class="text-nowrap">
 
                                     {{ \Carbon\Carbon::parse($reservation->check_out)->format('d.m.Y') }}
 
@@ -231,7 +231,7 @@
 
                                 </td>
 
-                                <td class="fw-bold text-success">
+                                <td class="fw-bold text-success text-nowrap">
 
                                     {{ number_format($reservation->total_price, 2, ',', '.') }}
 
@@ -417,7 +417,6 @@
                                                   onsubmit="return confirm('Rezervasyonunuzu iptal etmek istediğinizden emin misiniz?')">
 
                                                 @csrf
-
                                                 @method('PATCH')
 
                                                 <button type="submit"
@@ -435,7 +434,17 @@
 
                                         @if (!$canPay && !$canCancel)
 
-                                            @if ($paidPayment)
+                                            @if ($reservation->status === 'completed')
+
+                                                <span class="text-success small">
+
+                                                    <i class="bi bi-check-all"></i>
+
+                                                    Konaklama Tamamlandı
+
+                                                </span>
+
+                                            @elseif ($paidPayment)
 
                                                 <span class="text-success small">
 

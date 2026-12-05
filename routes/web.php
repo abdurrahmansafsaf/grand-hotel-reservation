@@ -109,6 +109,13 @@ Route::middleware(['auth', 'can:admin'])->group(function () {
         ->whereNumber('id')
         ->name('admin.reservations.complete');
 
+    // Rezervasyon silme
+
+    Route::delete('/yonetim/rezervasyonlar/{id}',
+        [AdminReservationController::class, 'destroy'])
+        ->whereNumber('id')
+        ->name('admin.reservations.destroy');
+
     // Müşteri yönetimi
 
     Route::get('/yonetim/musteriler',

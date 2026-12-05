@@ -73,12 +73,7 @@ class PaymentController extends Controller
                 'Rezervasyon henüz onaylanmamış.'
             );
 
-            abort_unless(
-                $reservation->check_out->toDateString() >
-                now()->toDateString(),
-                422,
-                'Rezervasyon süresi sona ermiş.'
-            );
+            // Çıkış tarihi geçmiş rezervasyonlar da ödenebilir.
 
             abort_if(
                 $reservation->total_price <= 0,
@@ -281,9 +276,19 @@ class PaymentController extends Controller
                     'sandbox-cpp.iyzipay.com',
                     'sandbox-ode.iyzico.com',
                     'sandbox-cpp.iyzico.com',
-                ], true) || isset($parts['user']) || isset($parts['pass'])) {
-                $payment->update(['error_message' => 'Odeme sayfasi adresi dogrulanamadi.']);
-                return back()->with('error', 'Ödeme sayfası adresi doğrulanamadı.');
+                ], true) ||
+                isset($parts['user']) ||
+                isset($parts['pass'])) {
+
+                $payment->update([
+                    'error_message' =>
+                        'Odeme sayfasi adresi dogrulanamadi.'
+                ]);
+
+                return back()->with(
+                    'error',
+                    'Ödeme sayfası adresi doğrulanamadı.'
+                );
             }
 
             return redirect()->away($url);
@@ -321,37 +326,61 @@ class PaymentController extends Controller
             ->firstOrFail();
 
         $result = $this->verifyPayment($payment);
+
         return redirect()->route('reservations.index')
             ->with($result['type'], $result['message']);
     }
 
-    // Yalnızca uygulama içinden veya Artisan üzerinden çağrılır.
+    // Otomatik ödeme kontrol sistemi
     public function reconcilePending(): array
     {
-        $counts = ['checked' => 0, 'paid' => 0, 'failed' => 0, 'pending' => 0, 'skipped' => 0];
-        Payment::where('status', 'pending')->chunkById(50, function ($payments) use (&$counts) {
-            foreach ($payments as $payment) {
-                if (!$payment->token) {
-                    $counts['skipped']++;
-                    continue;
+        $counts = [
+            'checked' => 0,
+            'paid' => 0,
+            'failed' => 0,
+            'pending' => 0,
+            'skipped' => 0
+        ];
+
+        Payment::where('status', 'pending')
+            ->chunkById(50, function ($payments) use (&$counts) {
+
+                foreach ($payments as $payment) {
+
+                    if (!$payment->token) {
+
+                        $counts['skipped']++;
+
+                        continue;
+                    }
+
+                    $this->verifyPayment($payment);
+
+                    $counts['checked']++;
+
+                    $status = $payment->fresh()->status;
+
+                    if (isset($counts[$status])) {
+
+                        $counts[$status]++;
+                    }
                 }
-                $this->verifyPayment($payment);
-                $counts['checked']++;
-                $status = $payment->fresh()->status;
-                if (isset($counts[$status])) {
-                    $counts[$status]++;
-                }
-            }
-        });
+            });
+
         return $counts;
     }
 
+    // Ödeme doğrulama
     private function verifyPayment(Payment $payment): array
     {
         $token = $payment->token;
+
         if ($payment->status === 'paid') {
 
-            return ['type' => 'success', 'message' => 'Ödeme zaten kaydedilmiş.'];
+            return [
+                'type' => 'success',
+                'message' => 'Ödeme zaten kaydedilmiş.'
+            ];
         }
 
         try {
@@ -408,7 +437,10 @@ class PaymentController extends Controller
                 $checkout->getToken() !== $token
             ) {
 
-                return ['type' => 'error', 'message' => 'Ödeme sonucu doğrulanamadı.'];
+                return [
+                    'type' => 'error',
+                    'message' => 'Ödeme sonucu doğrulanamadı.'
+                ];
             }
 
             $success =
@@ -446,6 +478,7 @@ class PaymentController extends Controller
                         ->findOrFail($payment->id);
 
                     if ($lockedPayment->status === 'paid') {
+
                         return;
                     }
 
@@ -467,7 +500,10 @@ class PaymentController extends Controller
 
                 });
 
-                return ['type' => 'success', 'message' => 'Test ödemeniz başarıyla kaydedildi.'];
+                return [
+                    'type' => 'success',
+                    'message' => 'Test ödemeniz başarıyla kaydedildi.'
+                ];
             }
 
             if (
@@ -485,14 +521,24 @@ class PaymentController extends Controller
                             'Ödeme başarısız.',
 
                     ]);
-                return ['type' => 'error', 'message' => 'Ödeme başarısız.'];
+
+                return [
+                    'type' => 'error',
+                    'message' => 'Ödeme başarısız.'
+                ];
             }
 
-            return ['type' => 'error', 'message' => 'Ödeme tamamlanmadı veya doğrulama bekliyor.'];
+            return [
+                'type' => 'error',
+                'message' => 'Ödeme tamamlanmadı veya doğrulama bekliyor.'
+            ];
 
         } catch (\Throwable $e) {
 
-            return ['type' => 'error', 'message' => 'Ödeme sonucu sorgulanamadı. Yöneticiye başvurun.'];
+            return [
+                'type' => 'error',
+                'message' => 'Ödeme sonucu sorgulanamadı. Yöneticiye başvurun.'
+            ];
         }
     }
 }
